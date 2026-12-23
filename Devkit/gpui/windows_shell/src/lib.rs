@@ -74,16 +74,12 @@ pub fn reveal(folder: &str, files: &[String]) -> bool {
                 items.push(pidl);
             }
         }
-        let result = if items.is_empty() {
-            SHOpenFolderAndSelectItems(folder_pidl, 0, std::ptr::null(), 0)
-        } else {
-            SHOpenFolderAndSelectItems(folder_pidl, items.len() as u32, items.as_ptr(), 0)
-        };
+        let selected = !items.is_empty() && SHOpenFolderAndSelectItems(folder_pidl, items.len() as u32, items.as_ptr(), 0) >= 0;
         for pidl in allocated {
             CoTaskMemFree(pidl);
         }
         CoTaskMemFree(folder_pidl);
-        result >= 0
+        selected
     }
 }
 

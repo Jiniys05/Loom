@@ -4,6 +4,7 @@ use safer_ffi::prelude::*;
 use std::{
     cell::Cell,
     collections::HashMap,
+    path::Path,
     sync::mpsc::{self, RecvTimeoutError},
     thread,
     time::Duration,
@@ -38,6 +39,11 @@ fn open_file(path: &str) -> bool {
     opens(move || loom_win32_shell::open(&path).is_ok())
 }
 
+fn open_folder(path: &str) -> bool {
+    let path = path.to_owned();
+    opens(move || Path::new(&path).is_dir() && loom_win32_shell::open(&path).is_ok())
+}
+
 fn recycle(paths: &[String]) -> (Vec<String>, bool) {
     let mut seen = HashMap::new();
     let moved: Vec<_> = paths.iter().filter_map(|path| seen.entry(path).or_insert_with(|| loom_win32_shell::recycle(path).ok()).clone()).collect();
@@ -62,7 +68,8 @@ pub fn loom_workspace_observe(sleeping: extern "C" fn(bool)) {
 
 #[ffi_export]
 pub fn loom_workspace_reveal(folder: char_p::Ref<'_>, paths: char_p::Ref<'_>) -> bool {
-    loom_win32_shell::reveal(folder.to_str(), &lines(paths.to_str()))
+    let folder = folder.to_str();
+    loom_win32_shell::reveal(folder, &lines(paths.to_str())) || open_folder(folder)
 }
 
 #[ffi_export]
@@ -104,7 +111,7 @@ pub fn loom_workspace_recycle(id: u32, paths: char_p::Ref<'_>, event: extern "C"
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{env, fs, os::windows::fs::OpenOptionsExt, path::Path, process};
+    use std::{env, fs, os::windows::fs::OpenOptionsExt, process};
 
     fn file(name: &str) -> String {
         let path = env::temp_dir().join(format!("loom-{}-{name}", process::id()));
@@ -174,6 +181,23 @@ mod tests {
     #[test]
     fn missing_files_do_not_open() {
         assert!(!open_file(r"C:\loom-missing\file.txt"));
+    }
+
+    #[test]
+    fn a_folder_without_files_to_select_is_not_selected_in_its_parent() {
+        let _apartment = CoInitializeEx(co::COINIT::APARTMENTTHREADED | co::COINIT::DISABLE_OLE1DDE).unwrap();
+        let folder = env::temp_dir();
+        let folder = folder.to_str().unwrap().trim_end_matches('\\');
+        assert!(!loom_win32_shell::reveal(folder, &[]));
+        assert!(!loom_win32_shell::reveal(folder, &[format!(r"{folder}\loom-missing.txt")]));
+    }
+
+    #[test]
+    fn only_a_folder_opens_as_a_folder() {
+        let program = file("folder.exe");
+        assert!(!open_folder(&program));
+        assert!(!open_folder(r"C:\loom-missing"));
+        fs::remove_file(program).unwrap();
     }
 
     #[test]
